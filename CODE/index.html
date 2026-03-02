@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>БАНК TAP</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+    * { margin:0; padding:0; box-sizing:border-box; }
+    body {
+      background:#000;
+      color:#0f0;
+      font-family:'Press Start 2P', monospace;
+      font-size:10px;
+      overflow:hidden;
+      touch-action:manipulation;
+      image-rendering:pixelated;
+      height:100vh;
+      display:flex;
+      flex-direction:column;
+    }
+    #header {
+      padding:8px 10px;
+      display:flex;
+      justify-content:space-between;
+      font-size:9.5px;
+      background:rgba(0,0,0,0.6);
+      border-bottom:2px solid #0f0;
+    }
+    .stat-left, .stat-right {
+      display:flex;
+      flex-direction:column;
+      gap:4px;
+    }
+    .stat-box {
+      background:rgba(0,255,0,0.07);
+      border:1.5px solid #0f0;
+      padding:4px 7px;
+      white-space:nowrap;
+    }
+    canvas {
+      width:100%;
+      max-width:380px;
+      height:auto;
+      border:6px solid #0f0;
+      background:#000;
+      margin:8px auto 4px;
+      display:block;
+    }
+    .level-progress-container {
+      padding:0 10px;
+      margin:4px 0 8px;
+      text-align:center;
+      font-size:9px;
+    }
+    .level-progress-bar {
+      height:7px;
+      background:#111;
+      border:1px solid #0f0;
+      margin-top:3px;
+      overflow:hidden;
+    }
+    .level-progress-fill {
+      height:100%;
+      background:#0f0;
+      width:0%;
+      transition:width 0.35s ease;
+    }
+    .menu {
+      padding:8px 10px;
+      display:flex;
+      justify-content:center;
+      gap:12px;
+      border-top:2px solid #0f0;
+      background:rgba(0,0,0,0.6);
+    }
+    button {
+      background:#000;
+      color:#0f0;
+      border:2.5px solid #0f0;
+      padding:10px 22px;
+      font-size:11px;
+      cursor:pointer;
+      touch-action:manipulation;
+    }
+    button:active {
+      background:#0a0a0a;
+      transform:scale(0.96);
+    }
+    .modal {
+      position:fixed;
+      inset:0;
+      background:rgba(0,0,0,0.92);
+      display:none;
+      align-items:center;
+      justify-content:center;
+      z-index:100;
+      padding:12px;
+    }
+    .modal-content {
+      width:100%;
+      max-width:360px;
+      background:#000;
+      border:3px solid #0f0;
+      padding:16px;
+      text-align:center;
+      font-size:10px;
+    }
+    .fz {
+      font-size:32px;
+      color:#f00;
+      text-shadow:0 0 12px #f00;
+      margin-bottom:12px;
+    }
+    .float-text {
+      position:absolute;
+      color:#ff0;
+      font-size:18px;
+      pointer-events:none;
+      animation:floatUp 1.2s forwards;
+    }
+    @keyframes floatUp {
+      to { transform:translateY(-60px); opacity:0; }
+    }
+  </style>
+</head>
+<body>
+
+  <div id="header">
+    <div class="stat-left">
+      <div class="stat-box">LVL <span id="level">1</span>/15</div>
+      <div class="stat-box">₽ <span id="coins">0</span></div>
+      <div class="stat-box"><span id="profit">0</span> ₽/ч</div>
+    </div>
+
+    <div class="stat-right">
+      <div class="stat-box">ЭНЕРГИЯ: <span id="energy">800</span>/<span id="maxEnergy">800</span> <span id="energyRecover"></span></div>
+      <div class="stat-box">ДРОП: <span id="dropCards">0</span>/5</div>
+    </div>
+  </div>
+
+  <canvas id="game" width="380" height="460"></canvas>
+
+  <div class="level-progress-container">
+    ДО СЛЕД. УРОВНЯ: <span id="clicksCurrent">0</span> / <span id="clicksNeeded">—</span>
+    <div class="level-progress-bar">
+      <div id="levelProgressFill" class="level-progress-fill"></div>
+    </div>
+  </div>
+
+  <div class="menu">
+    <button onclick="showMenu('shop')">МАГАЗИН</button>
+    <button onclick="showMenu('daily')">ДЕНЬ</button>
+  </div>
+
+  <div id="modal" class="modal">
+    <div id="modalContent" class="modal-content"></div>
+  </div>
+
+  <!-- Аудио -->
+  <audio id="bgMusic" loop preload="auto">
+    <source src="https://cdn.glitch.global/0a5b5d8e-5f5a-4d8e-9b0e-1f5e0d5e5e5e/lofi-8bit-atmosphere.mp3" type="audio/mpeg">
+  </audio>
+  <audio id="clickSound" preload="auto">
+    <source src="https://cdn.glitch.global/0a5b5d8e-5f5a-4d8e-9b0e-1f5e0d5e5e5e/soft-click-short.mp3" type="audio/mpeg">
+  </audio>
+
+  <script>
+    const tg = window.Telegram.WebApp;
+    tg.expand();
+    tg.enableVerticalSwipes();
+
+    // Supabase — твои реальные ключи уже вставлены
+    const supabaseUrl = 'https://vduukrakqpkscqbpcvme.supabase.co';
+    const supabaseKey = 'sb_publishable_egPL-6oym8nDs_KmV0mqag_CmYFoUrD';
+    const supabase = Supabase.createClient(supabaseUrl, supabaseKey);
+
+    let userId = null;
+    let musicStarted = false;
+
+    // Данные игрока
+    let coins = 0;
+    let energy = 800;
+    let maxEnergy = 800;
+    let level = 1;
+    let tapMultiplier = 1;
+    let dropCards = 0;
+    let accumulatedClicks = 0;
+    let streak = 1;
+    let dailyClaimed = null;
+    let lastRestore = new Date().toISOString();
+
+    let upgrades = {
+      tap:  { lvl:0, cost:4800,  mult:3.15 },
+      p2p:  { lvl:0, cost:500,   mult:2.8  }
+    };
+
+    // === МАТЕМАТИКА ===
+    function getLevelCost(lvl) {
+      if (lvl >= 15) return Infinity;
+      let cost = 12000;
+      const mults = [3.55,3.65,3.8,4.0,4.25,4.55,4.9,5.35,5.9,6.6,7.4,8.3,9.4,10.7];
+      for (let i = 1; i < lvl; i++) cost *= mults[Math.min(i-1, mults.length-1)];
+      return Math.floor(cost);
+    }
+
+    function getClicksNeededForNextLevel() {
+      return Math.ceil(getLevelCost(level) / Math.max(1, level * 4.5));
+    }
+
+    function getTapIncome() {
+      return Math.floor((level * 4.5 + upgrades.tap.lvl * level * 1.6) * tapMultiplier);
+    }
+
+    function getPassivePerHour() {
+      let base = 160 + dropCards * 85;
+      base += upgrades.tap.lvl * 40;
+      base *= (1 + upgrades.p2p.lvl * 0.12);
+      return Math.floor(Math.max(120, base));
+    }
+
+    // === ИНИЦИАЛИЗАЦИЯ ===
+    async function initUser() {
+      const initData = tg.initDataUnsafe;
+      if (!initData?.user?.id) {
+        alert("Ошибка: не удалось получить Telegram ID");
+        return;
+      }
+
+      userId = initData.user.id;
+
+      let { data: player, error } = await supabase
+        .from('players')
+        .select('*')
+        .eq('id', userId)
+        .single();
+
+      if (error && error.code !== 'PGRST116') {
+        console.error('Ошибка загрузки:', error);
+        alert("Ошибка базы данных");
+        return;
+      }
+
+      if (!player) {
+        const { error: insertError } = await supabase
+          .from('players')
+          .insert({
+            id: userId,
+            username: initData.user.username || 'Player',
+            coins: 0,
+            energy: 800,
+            max_energy: 800,
+            level: 1,
+            accumulated_clicks: 0,
+            drop_cards: 0,
+            tap_level: 0,
+            p2p_level: 0,
+            streak: 1,
+            daily_claimed: null
+          });
+
+        if (insertError) {
+          alert("Не удалось создать аккаунт");
+          return;
+        }
+
+        player = {
+          id: userId,
+          coins: 0,
+          energy: 800,
+          max_energy: 800,
+          level: 1,
+          accumulated_clicks: 0,
+          drop_cards: 0,
+          tap_level: 0,
+          p2p_level: 0,
+          streak: 1
+        };
+      }
+
+      coins = player.coins || 0;
+      energy = player.energy || 800;
+      maxEnergy = player.max_energy || 800;
+      level = player.level || 1;
+      accumulatedClicks = player.accumulated_clicks || 0;
+      dropCards = player.drop_cards || 0;
+      upgrades.tap.lvl = player.tap_level || 0;
+      upgrades.p2p.lvl = player.p2p_level || 0;
+      streak = player.streak || 1;
+      dailyClaimed = player.daily_claimed;
+
+      const urlParams = new URLSearchParams(window.location.search);
+      const refId = urlParams.get('start')?.replace('ref_', '');
+      if (refId && refId !== userId.toString()) {
+        await supabase
+          .from('referrals')
+          .upsert({
+            referrer_id: parseInt(refId),
+            referred_id: userId
+          }, { onConflict: ['referrer_id', 'referred_id'] });
+      }
+
+      drawCard();
+      updateUI();
+    }
+
+    async function saveToSupabase() {
+      if (!userId) return;
+      await supabase
+        .from('players')
+        .upsert({
+          id: userId,
+          coins,
+          energy,
+          max_energy: maxEnergy,
+          level,
+          accumulated_clicks: accumulatedClicks,
+          drop_cards: dropCards,
+          tap_level: upgrades.tap.lvl,
+          p2p_level: upgrades.p2p.lvl,
+          daily_claimed: dailyClaimed,
+          streak,
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'id' });
+    }
+
+    async function processReferrals() {
+      if (!userId) return;
+      const { data: refs } = await supabase
+        .from('referrals')
+        .select('referred_id')
+        .eq('referrer_id', userId);
+
+      if (!refs?.length) return;
+
+      let bonus = 0;
+      for (const ref of refs) {
+        const { data: refPlayer } = await supabase
+          .from('players')
+          .select('coins')
+          .eq('id', ref.referred_id)
+          .single();
+        bonus += Math.floor((refPlayer?.coins || 0) * 0.005);
+      }
+
+      if (bonus > 0) {
+        coins += bonus;
+        createFloatingText(bonus, 180, 200, "#ff0");
+        await saveToSupabase();
+      }
+    }
+
+    // === ТАП ===
+    function tap(e) {
+      if (energy <= 0) return showFZ115();
+
+      if (!musicStarted) {
+        document.getElementById('bgMusic').volume = 0.12;
+        document.getElementById('bgMusic').play().catch(() => {});
+        musicStarted = true;
+      }
+
+      document.getElementById('clickSound').currentTime = 0;
+      document.getElementById('clickSound').volume = 0.25;
+      document.getElementById('clickSound').play().catch(() => {});
+
+      energy = Math.max(0, energy - 1);
+      const earn = getTapIncome();
+      coins += earn;
+      accumulatedClicks++;
+
+      let scale = 1.14;
+      const anim = setInterval(() => {
+        ctx.save();
+        ctx.translate(190, 180);
+        ctx.scale(scale, scale);
+        ctx.translate(-190, -180);
+        drawCard();
+        ctx.restore();
+        scale -= 0.028;
+        if (scale <= 1) { clearInterval(anim); drawCard(); }
+      }, 16);
+
+      createFloatingText(earn, e.offsetX, e.offsetY);
+      updateUI();
+      saveToSupabase();
+    }
+
+    // === ОТРИСОВКА КАРТЫ ===
+    function drawCard() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const banks = ["Ozon Bank","Т-Банк","Совкомбанк","Альфа-Банк","ВТБ","Газпромбанк","Россельхозбанк","МКБ","ПСБ","Райффайзенбанк","Росбанк","Открытие","Почта Банк","Русский Стандарт","Сбербанк"];
+      const hue = (level * 24) % 360;
+
+      ctx.fillStyle = `hsl(${hue}, 85%, 32%)`;
+      ctx.fillRect(40, 90, 300, 180);
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 10;
+      ctx.strokeRect(40, 90, 300, 180);
+
+      ctx.fillStyle = "rgba(255,255,255,0.2)";
+      ctx.fillRect(48, 98, 284, 35);
+
+      ctx.fillStyle = "#ffd700";
+      ctx.fillRect(65, 120, 65, 45);
+
+      ctx.fillStyle = "#fff";
+      ctx.font = "bold 20px 'Press Start 2P'";
+      ctx.textAlign = "center";
+      ctx.shadowBlur = 8; ctx.shadowColor = "#ff0";
+      ctx.fillText(banks[level-1], 190, 175);
+      ctx.shadowBlur = 0;
+
+      ctx.font = "14px monospace";
+      ctx.fillText("••••  ••••  ••••  " + (1000 + level*111), 190, 210);
+
+      ctx.fillStyle = "#0f0";
+      ctx.font = "12px 'Press Start 2P'";
+      ctx.fillText("МИР", 260, 240);
+
+      ctx.fillStyle = "#0f0";
+      ctx.font = "bold 16px 'Press Start 2P'";
+      ctx.fillText(`LVL ${level}`, 190, 60);
+    }
+
+    function createFloatingText(amount, x, y, color = "#ff0") {
+      const el = document.createElement('div');
+      el.className = 'float-text';
+      el.textContent = `+${amount.toLocaleString()}`;
+      el.style.left = (x + canvas.offsetLeft + 15) + 'px';
+      el.style.top  = (y + canvas.offsetTop - 25) + 'px';
+      el.style.color = color;
+      document.body.appendChild(el);
+      setTimeout(() => el.remove(), 1200);
+    }
+
+    function passiveTick() {
+      const sec = (Date.now() - lastSaveTime) / 1000;
+      if (sec < 1) return;
+      const earn = Math.floor(sec * (getPassivePerHour() / 3600));
+      if (earn > 0) {
+        coins += earn;
+        if (Math.random() < 0.25) createFloatingText(earn, 150 + Math.random()*80, 200, "#0ff");
+        lastSaveTime = Date.now();
+        saveToSupabase();
+      }
+    }
+
+    // === ФЗ-115 ===
+    function showFZ115() {
+      let html = `<div class="fz">ФЗ-115</div><p style="margin:12px 0;">Счёт заблокирован</p>`;
+      if (dropCards > 0) html += `<button onclick="useDropCard()" style="background:#0f0;color:#000;padding:10px 20px;margin:6px;">ДРОП (${dropCards})</button>`;
+      html += `<button onclick="restoreEnergy()" style="background:#c00;color:#fff;padding:10px 20px;">СНЯТЬ (1/сутки)</button>`;
+      document.getElementById('modalContent').innerHTML = html;
+      document.getElementById('modal').style.display = "flex";
+    }
+
+    function useDropCard() {
+      if (dropCards <= 0) return;
+      dropCards--;
+      energy = maxEnergy;
+      closeModal();
+      updateUI();
+      saveToSupabase();
+    }
+
+    function restoreEnergy() {
+      if (Date.now() - new Date(lastRestore).getTime() < 86400000) return alert("Сегодня уже снимали");
+      energy = maxEnergy;
+      lastRestore = new Date().toISOString();
+      closeModal();
+      updateUI();
+      saveToSupabase();
+    }
+
+    // === МАГАЗИН ===
+    function showShop() {
+      let html = `<h2 style="color:#0f0;margin-bottom:12px;">МАГАЗИН</h2>`;
+
+      html += `<button onclick="buyUpgrade('tap')" style="width:100%;margin:6px 0;padding:10px;">
+        ТАП + (ур. ${upgrades.tap.lvl})<br>
+        <small>Цена: ${upgrades.tap.cost.toLocaleString()} ₽</small>
+      </button>`;
+
+      html += `<button onclick="buyUpgrade('p2p')" style="width:100%;margin:6px 0;padding:10px;">
+        П2П +12% к пассиву (ур. ${upgrades.p2p.lvl})<br>
+        <small>Цена: ${upgrades.p2p.cost.toLocaleString()} ₽</small>
+      </button>`;
+
+      html += `<button onclick="closeModal()" style="margin-top:12px;padding:10px 20px;">ЗАКРЫТЬ</button>`;
+      document.getElementById('modalContent').innerHTML = html;
+      document.getElementById('modal').style.display = "flex";
+    }
+
+    function buyUpgrade(key) {
+      const u = upgrades[key];
+      if (coins < u.cost) return alert("Мало денег");
+      coins -= u.cost;
+      u.lvl++;
+      u.cost = Math.floor(u.cost * u.mult);
+      closeModal();
+      updateUI();
+      saveToSupabase();
+    }
+
+    // === ДЕНЬ ===
+    function showDaily() {
+      const today = new Date().toDateString();
+      if (dailyClaimed === today) {
+        document.getElementById('modalContent').innerHTML = `<h2>Сегодня получено</h2><p>Серия: ${streak}</p><button onclick="closeModal()" style="padding:10px 20px;">Закрыть</button>`;
+      } else {
+        const r = 650 * streak;
+        document.getElementById('modalContent').innerHTML = `
+          <h2>ЕЖЕДНЕВНЫЙ БОНУС</h2>
+          <p>Серия: ${streak}</p>
+          <button onclick="claimDaily()" style="background:#0f0;color:#000;padding:12px 24px;">+${r.toLocaleString()} ₽</button>`;
+      }
+      document.getElementById('modal').style.display = "flex";
+    }
+
+    function claimDaily() {
+      coins += 650 * streak;
+      streak++;
+      dailyClaimed = new Date().toDateString();
+      closeModal();
+      updateUI();
+      saveToSupabase();
+    }
+
+    function closeModal() {
+      document.getElementById('modal').style.display = "none";
+    }
+
+    function showMenu(type) {
+      closeModal();
+      if (type === 'shop') showShop();
+      if (type === 'daily') showDaily();
+    }
+
+    // === ОБНОВЛЕНИЕ UI ===
+    function updateUI() {
+      document.getElementById('coins').textContent = Math.floor(coins).toLocaleString();
+      document.getElementById('energy').textContent = Math.floor(energy);
+      document.getElementById('maxEnergy').textContent = maxEnergy;
+      document.getElementById('level').textContent = level;
+      document.getElementById('profit').textContent = getPassivePerHour().toLocaleString();
+      document.getElementById('dropCards').textContent = dropCards;
+
+      const needed = getClicksNeededForNextLevel();
+      const percent = Math.min(100, Math.floor((accumulatedClicks / needed) * 100));
+      document.getElementById('clicksCurrent').textContent = accumulatedClicks.toLocaleString();
+      document.getElementById('clicksNeeded').textContent = needed.toLocaleString();
+      document.getElementById('levelProgressFill').style.width = percent + '%';
+
+      const missing = maxEnergy - energy;
+      if (missing > 0) {
+        const secLeft = Math.ceil(missing / (1/3));
+        const min = Math.floor(secLeft / 60);
+        const sec = secLeft % 60;
+        document.getElementById('energyRecover').textContent = `(~${min ? min+'м ' : ''}${sec}с)`;
+      } else {
+        document.getElementById('energyRecover').textContent = '';
+      }
+
+      if (accumulatedClicks >= needed && level < 15) {
+        accumulatedClicks -= needed;
+        level++;
+        drawCard();
+        saveToSupabase();
+      }
+    }
+
+    // === ЗАПУСК ===
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    initUser();
+    setInterval(() => {
+      passiveTick();
+      processReferrals();
+      updateUI();
+    }, 1000);
+
+    canvas.addEventListener('pointerdown', tap);
+  </script>
+</body>
+</html>
